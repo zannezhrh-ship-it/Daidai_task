@@ -5,10 +5,6 @@ import socket
 import requests
 import json
 
-print("🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴")
-print("🔴2026/11/28，13:15更新")
-print("🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴🔴")
-
 # ================= 配置区 =================
 
 WHITELIST = {
@@ -611,6 +607,9 @@ def main():
         print(f"\n❌ 失败任务 ({len(failed_tasks)} 个)：")
         for name in failed_tasks:
             print(f"   - {name}")
+
+
+print("🔴2026/11/28，13:34版🔴")
 
 
 if __name__ == "__main__":
