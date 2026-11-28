@@ -5,7 +5,7 @@ import socket
 import requests
 import json
 
-print("🔴2026/11/28，13:15更新🔴")
+print("🔴2026/11/28，21：58更新🔴")
 
 # ================= 配置区 =================
 
