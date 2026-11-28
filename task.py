@@ -5,7 +5,7 @@ import socket
 import requests
 import json
 
-print("🔴2026/11/28，21：58更新🔴")
+print("🔴2026/11/28，23:13更新,改成JD_TASKS🔴")
 
 # ================= 配置区 =================
 
@@ -14,12 +14,16 @@ WHITELIST = {
 }
 
 # ---------- 内置默认名单（当环境变量未设置时生效） ----------
-_DEFAULT_ENABLED_TASKS = {
-
-}
-
-_DEFAULT_DISABLED_TASKS = {
-
+# 值格式："时长,窗口,状态"
+#   - 时长：分钟
+#   - 窗口：0=不限，1=窗口1，2=窗口2
+#   - 状态：e=enable（原 ENABLED_TASKS） / d=disable（原 DISABLED_TASKS）
+#     也兼容写全称 enable / disable
+# 示例：
+#   "任务A": "5,0,e",
+#   "任务B": "10,1,e",
+#   "任务C": "3,0,d",
+_DEFAULT_JD_TASKS = {
 }
 
 # ---------- 加载环境变量覆盖配置 ----------
@@ -36,9 +40,7 @@ def _load_task_map(env_name, default_map):
         print(f"⚠️ 环境变量 {env_name} 解析失败({e})，回退内置默认值")
         return dict(default_map)
 
-ENABLED_TASKS = _load_task_map("ENABLED_TASKS", _DEFAULT_ENABLED_TASKS)
-DISABLED_TASKS = _load_task_map("DISABLED_TASKS", _DEFAULT_DISABLED_TASKS)
-DISABLED_CRON = DISABLED_TASKS
+JD_TASKS = _load_task_map("JD_TASKS", _DEFAULT_JD_TASKS)
 
 # =========================================
 
@@ -114,14 +116,28 @@ def _dur_of(v):
 
 
 def _parse_task_spec(value):
+    """解析任务值，返回 (时长, 允许窗口集合或None, 状态enable/disable)"""
     if isinstance(value, str):
         parts = [p.strip() for p in value.split(",")]
         dur = int(parts[0])
         win = int(parts[1]) if len(parts) > 1 and parts[1] else 0
-        if win in (1, 2):
-            return dur, {win - 1}
-        return dur, None
-    return int(value), None
+        raw_state = parts[2].lower() if len(parts) > 2 and parts[2] else "e"
+        # 兼容 e/d 简写与 enable/disable 全称
+        if raw_state in ("d", "disable", "disabled", "off", "0", "false"):
+            state = "disable"
+        else:
+            state = "enable"
+        allowed_set = {win - 1} if win in (1, 2) else None
+        return dur, allowed_set, state
+    return int(value), None, "enable"
+
+
+def _is_disabled_task(name):
+    """判断某任务在 JD_TASKS 中是否标记为 disable"""
+    if name not in JD_TASKS:
+        return False
+    _, _, state = _parse_task_spec(JD_TASKS[name])
+    return state == "disable"
 
 
 def build_daily_schedule(seed_date=None):
@@ -143,11 +159,13 @@ def build_daily_schedule(seed_date=None):
                         "jitter": jitter})
         print(f"ℹ️ 窗口 {start}-{end} 实际开始时间 {_to_hhmm(s + jitter)}（抖动 {jitter} 分钟）")
 
-    # ---- 2. 按窗口约束分组 ----
+    # ---- 2. 按窗口约束分组（只取 enable 状态的任务）----
     pinned = {i: [] for i in range(len(windows))}
     free_tasks = []
-    for name, value in ENABLED_TASKS.items():
-        dur, allowed_set = _parse_task_spec(value)
+    for name, value in JD_TASKS.items():
+        dur, allowed_set, state = _parse_task_spec(value)
+        if state == "disable":
+            continue  # 禁用任务不参与随机排程
         if allowed_set is None:
             free_tasks.append((name, dur))
         else:
@@ -277,16 +295,12 @@ def _fake_tasks():
             "cron_expression": "0 0 * * *", "is_enabled": True,
         })
         i += 1
-    for name in ENABLED_TASKS:
+    for name, val in JD_TASKS.items():
+        _, _, state = _parse_task_spec(val)
         tasks.append({
             "id": i, "name": name, "command": f"python {name}.py",
-            "cron_expression": "0 0 * * *", "is_enabled": True,
-        })
-        i += 1
-    for name in DISABLED_TASKS:
-        tasks.append({
-            "id": i, "name": name, "command": f"python {name}.py",
-            "cron_expression": "0 0 * * *", "is_enabled": False,
+            "cron_expression": "0 0 * * *",
+            "is_enabled": (state != "disable"),
         })
         i += 1
     tasks.append({
@@ -482,8 +496,12 @@ def main():
         print("   （只读 GET 仍会发送；如需完全离线加 DRY_RUN_NO_FETCH=1）")
         print("=" * 60)
     print(f"✅ 面板地址: {API_BASE}")
-    # 加上这行日志，方便确认环境变量是否生效
-    print(f"ℹ️ 当前生效配置：ENABLED_TASKS={len(ENABLED_TASKS)} 条，DISABLED_TASKS={len(DISABLED_TASKS)} 条")
+
+    enabled_count = sum(1 for v in JD_TASKS.values()
+                        if _parse_task_spec(v)[2] != "disable")
+    disabled_count = len(JD_TASKS) - enabled_count
+    print(f"ℹ️ 当前生效配置：JD_TASKS={len(JD_TASKS)} 条"
+          f"（启用 {enabled_count} 条 / 禁用 {disabled_count} 条）")
 
     today = datetime.date.today().isoformat()
     daily_cron, daily_windows = build_daily_schedule(seed_date=today)
@@ -493,7 +511,7 @@ def main():
             key=lambda kv: _to_minutes(f"{int(kv[1].split()[1]):02d}:{int(kv[1].split()[0]):02d}")):
         w = daily_windows.get(name, 0)
         wmark = {1: "🟢窗口1", 2: "🔵窗口2"}.get(w, "⚪—")
-        dur = _dur_of(ENABLED_TASKS.get(name, 0))
+        dur = _dur_of(JD_TASKS.get(name, 0))
         print(f"   {cron:>14}  {wmark}  {name}  ({dur}分钟)")
 
     if WHITELIST:
@@ -521,39 +539,25 @@ def main():
         task_name = task.get('name', '未知')
         enabled = is_task_enabled(task)
 
-        if task_name in DISABLED_TASKS:
-            if enabled is not False:
-                if set_enabled_state(API_BASE, headers, task_id,
-                                     task_name, want_enabled=False):
-                    stats["disabled"] += 1
-                else:
-                    stats["failed"] += 1
-                    failed_tasks.append(task_name)
-            else:
-                print(f"⏭️ (禁用中) [{task_name}] 已禁用，跳过")
-                stats["skip"] += 1
-            continue
+        # ---------- JD_TASKS 中的任务：按状态区分 ----------
+        if task_name in JD_TASKS:
+            dur, _, state = _parse_task_spec(JD_TASKS[task_name])
 
-        if task_name in WHITELIST:
-            target_cron = WHITELIST[task_name]
-            if enabled is not True:
-                if set_enabled_state(API_BASE, headers, task_id,
-                                     task_name, want_enabled=True):
-                    stats["enabled"] += 1
+            if state == "disable":
+                # 原 DISABLED_TASKS 分支：确保禁用
+                if enabled is not False:
+                    if set_enabled_state(API_BASE, headers, task_id,
+                                         task_name, want_enabled=False):
+                        stats["disabled"] += 1
+                    else:
+                        stats["failed"] += 1
+                        failed_tasks.append(task_name)
                 else:
-                    stats["failed"] += 1
-                    failed_tasks.append(task_name)
-            result = sync_cron(API_BASE, headers, task, target_cron)
-            if result == 'ok':
-                stats["updated"] += 1
-            elif result == 'skip':
-                stats["skip"] += 1
-            else:
-                stats["failed"] += 1
-                failed_tasks.append(task_name)
-            continue
+                    print(f"⏭️ (禁用中) [{task_name}] 已禁用，跳过")
+                    stats["skip"] += 1
+                continue
 
-        if task_name in ENABLED_TASKS:
+            # 原 ENABLED_TASKS 分支：启用 + 随机排程
             target_cron = daily_cron.get(task_name)
             if not target_cron:
                 print(f"⚠️ [{task_name}] 无当日排程，跳过")
@@ -575,6 +579,27 @@ def main():
                 failed_tasks.append(task_name)
             continue
 
+        # ---------- 白名单任务 ----------
+        if task_name in WHITELIST:
+            target_cron = WHITELIST[task_name]
+            if enabled is not True:
+                if set_enabled_state(API_BASE, headers, task_id,
+                                     task_name, want_enabled=True):
+                    stats["enabled"] += 1
+                else:
+                    stats["failed"] += 1
+                    failed_tasks.append(task_name)
+            result = sync_cron(API_BASE, headers, task, target_cron)
+            if result == 'ok':
+                stats["updated"] += 1
+            elif result == 'skip':
+                stats["skip"] += 1
+            else:
+                stats["failed"] += 1
+                failed_tasks.append(task_name)
+            continue
+
+        # ---------- 名单外任务 ----------
         if enabled is False:
             out_of_list_already_disabled.append(task_name)
             continue
