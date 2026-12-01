@@ -5,7 +5,7 @@ import socket
 import requests
 import json
 
-print("🔴2026/11/28，23:13更新,改成JD_TASKS🔴")
+print("🔴2026/12/01，22:51更新,提示不存在的JD_TASKS🔴")
 
 # ================= 配置区 =================
 
@@ -527,6 +527,20 @@ def main():
         print("⚠️ 未获取到任务")
         return
     print(f"✅ 共 {len(tasks)} 个任务\n")
+
+    # ---------- 检查 JD_TASKS 中配置了、但定时任务里不存在的任务 ----------
+    remote_names = {t.get('name') for t in tasks if t.get('name')}
+    missing_in_remote = [name for name in JD_TASKS if name not in remote_names]
+    if not JD_TASKS:
+        print("ℹ️ 提示：JD_TASKS 当前为空，所有非白名单任务都会被禁用。\n")
+    if missing_in_remote:
+        print(f"⚠️ 以下 {len(missing_in_remote)} 个任务在 JD_TASKS 中配置了，"
+              f"但定时任务列表中不存在（请检查名称是否写错）：")
+        for name in missing_in_remote:
+            dur, _, state = _parse_task_spec(JD_TASKS[name])
+            state_mark = "启用" if state != "disable" else "禁用"
+            print(f"   - {name}  ({dur}分钟, 配置为{state_mark})")
+        print()
 
     stats = {"disabled": 0, "enabled": 0, "updated": 0,
              "skip": 0, "failed": 0}
