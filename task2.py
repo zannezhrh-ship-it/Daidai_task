@@ -430,13 +430,33 @@ def main():
 
     # ================= 分支二：早于 22:00 → 统一设为 23:55 =================
     else:
-        print(f"☀️ 【排程模式】将按 JD_TASKS / 白名单设置执行时间...\n")
+        print(f"☀️ 【排程模式】将按 WHITELIST / JD_TASKS 设置执行时间...\n")
         for task in tasks:
             task_id = task.get('id')
             task_name = task.get('name', '未知')
             enabled = is_task_enabled(task)
 
-            # ---------- JD_TASKS 中的任务 ----------
+            # ---------- 白名单任务（优先级最高，先于 JD_TASKS 判断） ----------
+            if task_name in WHITELIST:
+                target_cron = WHITELIST[task_name]
+                if enabled is not True:
+                    if set_enabled_state(API_BASE, headers, task_id,
+                                         task_name, want_enabled=True):
+                        stats["enabled"] += 1
+                    else:
+                        stats["failed"] += 1
+                        failed_tasks.append(task_name)
+                result = sync_cron(API_BASE, headers, task, target_cron)
+                if result == 'ok':
+                    stats["updated"] += 1
+                elif result == 'skip':
+                    stats["skip"] += 1
+                else:
+                    stats["failed"] += 1
+                    failed_tasks.append(task_name)
+                continue
+
+            # ---------- JD_TASKS 中的任务（此时已排除白名单） ----------
             if task_name in JD_TASKS:
                 state = _parse_task_state(JD_TASKS[task_name])
 
@@ -467,26 +487,6 @@ def main():
                     stats["updated"] += 1
                 elif result == 'skip':
                     stats['skip'] += 1
-                else:
-                    stats["failed"] += 1
-                    failed_tasks.append(task_name)
-                continue
-
-            # ---------- 白名单任务 ----------
-            if task_name in WHITELIST:
-                target_cron = WHITELIST[task_name]
-                if enabled is not True:
-                    if set_enabled_state(API_BASE, headers, task_id,
-                                         task_name, want_enabled=True):
-                        stats["enabled"] += 1
-                    else:
-                        stats["failed"] += 1
-                        failed_tasks.append(task_name)
-                result = sync_cron(API_BASE, headers, task, target_cron)
-                if result == 'ok':
-                    stats["updated"] += 1
-                elif result == 'skip':
-                    stats["skip"] += 1
                 else:
                     stats["failed"] += 1
                     failed_tasks.append(task_name)
